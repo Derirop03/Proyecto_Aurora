@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Proyecto Aurora · Medidor</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <!-- Librerías incluidas localmente (licencia MIT): Chart.js 4.4.1, Hammer.js 2.0.8 (gestos táctiles), chartjs-plugin-zoom 2.0.1 -->
+  <script src="{{ url_for('static', filename='chart.umd.js') }}"></script>
+  <script src="{{ url_for('static', filename='hammer.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='chartjs-plugin-zoom.min.js') }}"></script>
+</head>
+<body data-modo="{{ modo }}" class="medidor-pagina entrando {{ 'sueno' if modo == 'sueno' }}">
+<div class="telon" aria-hidden="true"><div class="telon-contenido"><span class="logo">◐</span><b>Proyecto Aurora</b><small class="telon-texto"></small></div></div>
+
+<header>
+  <div class="marca">
+    <a href="/" class="logo transicion" title="Volver al inicio" style="text-decoration:none">◐</a>
+    <div>
+      <h1>Proyecto Aurora</h1>
+      <p><a class="volver transicion" href="/">← Inicio</a> · Medidor de ruido para dormir y estudiar mejor</p>
+    </div>
+  </div>
+  <div class="modos" role="tablist" aria-label="Modo de uso">
+    <button id="modo-estudio" class="modo activo" data-modo="estudio">📚 Modo estudio</button>
+    <button id="modo-sueno" class="modo" data-modo="sueno">🌙 Modo sueño</button>
+  </div>
+</header>
+
+<nav class="pestanas" role="tablist" aria-label="Pantallas">
+  <button role="tab" class="pestana activa" data-pantalla="0"><span>1</span> En vivo</button>
+  <button role="tab" class="pestana" data-pantalla="1"><span>2</span> Análisis</button>
+  <button role="tab" class="pestana" data-pantalla="2"><span>3</span> Resumen <i id="punto-resumen" class="punto" hidden></i></button>
+  <div class="indicador" aria-hidden="true"></div>
+</nav>
+
+<main class="pantallas">
+  <!-- ======================= PANTALLA 1: EN VIVO ======================= -->
+  <section class="pantalla activa" data-pantalla="0" aria-label="En vivo">
+    <section class="panel principal">
+      <div class="medidor">
+        <div class="valor"><span id="db-actual">--</span><small>dB</small></div>
+        <div class="barra"><div id="barra-nivel"></div></div>
+        <div class="sub">aprox. · <span id="umbral-texto"></span></div>
+      </div>
+      <div class="controles">
+        <button id="btn-iniciar" class="primario">▶ Comenzar a escuchar</button>
+        <button id="btn-detener" class="secundario" disabled>■ Detener</button>
+        <a id="btn-csv" class="secundario deshabilitado" href="#" download>⬇ CSV</a>
+      </div>
+      <div id="estado" class="estado neutro">Pulsa «Comenzar a escuchar» y permite el acceso al micrófono.</div>
+      <ul id="alertas" class="alertas"></ul>
+    </section>
+
+    <section class="kpis">
+      <div class="kpi"><span>Leq sesión <b title="Nivel equivalente: integral de la energía sonora en el tiempo">ⓘ</b></span><strong id="k-leq">--</strong></div>
+      <div class="kpi"><span>Leq reciente <small id="k-vent"></small></span><strong id="k-leqm">--</strong></div>
+      <div class="kpi"><span>Máximo</span><strong id="k-max">--</strong></div>
+      <div class="kpi"><span>Calidad</span><strong id="k-calidad">--</strong></div>
+    </section>
+
+    <section class="panel">
+      <div class="cabecera-grafica">
+        <h2>Decibelios vs. tiempo</h2>
+        <div class="herramientas">
+          <label>Suavizado
+            <select id="cfg-suavizado">
+              <option value="1">sin suavizar</option>
+              <option value="3" selected>ligero (3 s)</option>
+              <option value="5">medio (5 s)</option>
+              <option value="11">fuerte (11 s)</option>
+              <option value="31">muy fuerte (31 s)</option>
+            </select>
+          </label>
+          <button class="mini" data-reset="gDb">↺ Restablecer zoom</button>
+        </div>
+      </div>
+      <div class="grafica"><canvas id="g-db"></canvas></div>
+      <p class="pista">🔍 Rueda del ratón o pellizco para acercar · arrastra para desplazarte · Shift + arrastrar para acercar a una zona.</p>
+    </section>
+  </section>
+
+  <!-- ======================= PANTALLA 2: ANÁLISIS ======================= -->
+  <section class="pantalla" data-pantalla="1" aria-label="Análisis">
+    <section class="kpis">
+      <div class="kpi"><span>Picos detectados</span><strong id="k-picos">0</strong></div>
+      <div class="kpi"><span>Exceso ∫(L−límite)dt</span><strong id="k-exceso">--</strong></div>
+      <div class="kpi"><span>Mínimo</span><strong id="k-min">--</strong></div>
+      <div class="kpi"><span>Duración</span><strong id="k-dur">--</strong></div>
+    </section>
+
+    <div class="doble">
+      <section class="panel">
+        <div class="cabecera-grafica"><h2>Derivada dL/dt (dB/s)</h2><button class="mini" data-reset="gDer">↺ Zoom</button></div>
+        <div class="grafica chica"><canvas id="g-der"></canvas></div>
+      </section>
+      <section class="panel">
+        <div class="cabecera-grafica"><h2 id="titulo-calidad">Calidad del entorno por intervalo</h2><button class="mini" data-reset="gCal">↺ Zoom</button></div>
+        <div class="grafica chica"><canvas id="g-cal"></canvas></div>
+      </section>
+    </div>
+
+    <div class="doble">
+      <section class="panel">
+        <h2>Picos (máximos locales: dL/dt cambia de + a −)</h2>
+        <div class="tabla"><table>
+          <thead><tr><th>Tiempo</th><th>Nivel</th><th>Prominencia</th><th>Subida</th></tr></thead>
+          <tbody id="t-picos"><tr><td colspan="4" class="vacio">Sin picos todavía</td></tr></tbody>
+        </table></div>
+      </section>
+      <section class="panel">
+        <h2>Tasa de cambio por periodo</h2>
+        <div class="tabla"><table>
+          <thead><tr><th>Periodo</th><th>Media ΔL/Δt</th><th>Subida máx</th><th>Bajada máx</th></tr></thead>
+          <tbody id="t-tasas"><tr><td colspan="4" class="vacio">Sin datos</td></tr></tbody>
+        </table></div>
+      </section>
+    </div>
+  </section>
+
+  <!-- ======================= PANTALLA 3: RESUMEN ======================= -->
+  <section class="pantalla" data-pantalla="2" aria-label="Resumen">
+    <section id="resumen-vacio" class="panel vacio-resumen">
+      <div class="icono">📝</div>
+      <h2>El resumen aparece al terminar</h2>
+      <p>Cuando pulses «Detener», aquí verás el veredicto de la sesión y recomendaciones para reducir el ruido.</p>
+    </section>
+
+    <section id="resumen" class="panel resumen" hidden aria-live="polite">
+      <h2>Resumen de la sesión</h2>
+      <p id="r-veredicto" class="veredicto"></p>
+      <p id="r-texto" class="resumen-texto"></p>
+      <div id="r-metricas" class="metricas"></div>
+      <h2>Recomendaciones para reducir el ruido</h2>
+      <ul id="r-recs" class="recs"></ul>
+    </section>
+
+    <section class="panel">
+      <h2 id="titulo-refs">Parámetros que usa la medición</h2>
+      <div class="tabla"><table class="refs">
+        <thead><tr><th>Valor</th><th>Uso en la app</th><th>Qué indica</th><th>Fuente</th></tr></thead>
+        <tbody id="t-refs"></tbody>
+      </table></div>
+      <ol id="l-fuentes" class="fuentes"></ol>
+    </section>
+
+    <section class="panel">
+      <h2>Ajustes</h2>
+      <div class="ajustes">
+        <label>Calibración (dBFS → dB)
+          <input id="cfg-offset" type="number" step="1" value="94">
+          <small>Se suma al nivel digital del micrófono.</small>
+        </label>
+        <label>Calibrar con referencia
+          <span class="fila"><input id="cfg-ref" type="number" placeholder="ej. 40"><button id="btn-calibrar" class="secundario">Calibrar</button></span>
+          <small>Escribe lo que marca un sonómetro real ahora mismo.</small>
+        </label>
+        <label>Periodo para tasa de cambio (s)
+          <input id="cfg-periodo" type="number" min="2" value="10">
+        </label>
+        <label>Intervalo de calidad (s)
+          <input id="cfg-intervalo" type="number" min="5" value="30">
+        </label>
+      </div>
+      <p class="nota">⚠ Los dB son <b>aproximados</b>: el navegador entrega niveles digitales (dBFS) que dependen del micrófono de cada equipo.
+        Aurora los convierte sumando un valor de calibración y no aplica ponderación A (las normas usan dB(A)), por lo que no sustituye a un sonómetro certificado.
+        El audio no se graba ni sale de tu dispositivo: solo se envía al servidor el nivel en dB de cada segundo.</p>
+    </section>
+  </section>
+</main>
+
+<footer>Proyecto Aurora · open source · <span id="pie-sesion">sin sesión</span></footer>
+
+<script src="{{ url_for('static', filename='transiciones.js') }}"></script>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

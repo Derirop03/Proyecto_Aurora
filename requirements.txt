@@ -1,0 +1,4 @@
+flask>=3.0
+numpy>=1.26
+cryptography>=42  # solo para --https (uso desde el celular)
+pytest>=8         # opcional, para las pruebas
